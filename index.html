@@ -6,52 +6,78 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#101214" />
+    <meta name="theme-color" content="#0b0c0e" />
+    <meta
+      name="description"
+      content="Galería de fotografías de Fotocap. Descarga tus fotos o el álbum completo."
+    />
     <title>Fotocap · Galería</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <div class="grain" aria-hidden="true"></div>
+
     <header class="site-header">
-      <div>
-        <p class="eyebrow">FOTOCAP / PHOTOBOOTH</p>
-        <h1>Galería</h1>
+      <a class="brand" href="./" aria-label="Fotocap">
+        <span class="brand-aperture" aria-hidden="true"></span>
+        <span class="brand-copy">
+          <span class="brand-name">Fotocap</span>
+          <span class="brand-sub">Archivo fotográfico</span>
+        </span>
+      </a>
+
+      <div class="header-meta">
+        <span class="header-label">Galería digital</span>
+        <span class="photo-count" id="photo-count" hidden></span>
       </div>
-      <span class="badge" id="photo-count" hidden></span>
     </header>
 
     <main>
       <section id="loading" class="state">
-        <div class="spinner" aria-hidden="true"></div>
-        <p>Cargando álbum...</p>
+        <div class="loader" aria-hidden="true"></div>
+        <p class="kicker">Archivo fotográfico</p>
+        <h2>Revelando el álbum</h2>
+        <p class="state-copy">Un momento, estamos preparando las fotos.</p>
       </section>
 
       <section id="error" class="state" hidden>
+        <p class="kicker">Archivo no disponible</p>
         <h2 id="error-title">No se pudo abrir el álbum</h2>
-        <p id="error-message"></p>
-        <button class="primary" id="retry" type="button">Reintentar</button>
+        <p class="state-copy" id="error-message"></p>
+        <button class="button button--solid" id="retry" type="button">
+          Reintentar
+        </button>
       </section>
 
       <section id="album" hidden>
-        <div class="album-header">
-          <div>
+        <div class="album-head">
+          <div class="album-title-wrap">
+            <p class="kicker" id="album-kicker">Hoja de contacto</p>
             <h2 id="album-title">Fotocap</h2>
-            <p id="album-meta"></p>
+            <p class="album-meta" id="album-meta"></p>
           </div>
 
-          <button class="primary" id="download-all" type="button" hidden>
-            Descargar todo
+          <button
+            class="button button--outline"
+            id="download-all"
+            type="button"
+            hidden
+          >
+            <span>Descargar álbum</span>
+            <span class="button-icon" aria-hidden="true">↓</span>
           </button>
         </div>
 
         <p class="status" id="download-status" role="status" hidden></p>
 
-        <div class="grid" id="grid"></div>
+        <div class="contact-sheet" id="grid"></div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Fotocap</span>
-      <span>Escanea el QR para ver tus fotos</span>
+      <span class="footer-brand">Fotocap</span>
+      <span class="footer-meta">Photobooth / Archivo digital</span>
+      <span class="footer-meta" id="footer-year"></span>
     </footer>
 
     <div class="lightbox" id="lightbox" hidden>
@@ -64,15 +90,44 @@
         ×
       </button>
 
-      <figure>
-        <img id="lightbox-img" alt="" />
-        <figcaption>
-          <span id="lightbox-caption"></span>
-          <button class="primary" id="lightbox-download" type="button">
+      <button
+        class="lightbox-nav lightbox-nav--prev"
+        id="lightbox-prev"
+        type="button"
+        aria-label="Foto anterior"
+      >
+        ←
+      </button>
+
+      <figure class="lightbox-figure">
+        <div class="lightbox-frame">
+          <img id="lightbox-img" alt="" />
+        </div>
+
+        <figcaption class="lightbox-caption">
+          <div>
+            <span class="kicker" id="lightbox-counter">01 / 01</span>
+            <span class="lightbox-name" id="lightbox-caption"></span>
+          </div>
+
+          <button
+            class="button button--solid"
+            id="lightbox-download"
+            type="button"
+          >
             Descargar
           </button>
         </figcaption>
       </figure>
+
+      <button
+        class="lightbox-nav lightbox-nav--next"
+        id="lightbox-next"
+        type="button"
+        aria-label="Foto siguiente"
+      >
+        →
+      </button>
     </div>
 
     <noscript>

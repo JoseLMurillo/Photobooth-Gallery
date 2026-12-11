@@ -12,6 +12,7 @@
     errorMessage: document.getElementById("error-message"),
     retry: document.getElementById("retry"),
     album: document.getElementById("album"),
+    albumKicker: document.getElementById("album-kicker"),
     albumTitle: document.getElementById("album-title"),
     albumMeta: document.getElementById("album-meta"),
     photoCount: document.getElementById("photo-count"),
@@ -21,8 +22,12 @@
     lightbox: document.getElementById("lightbox"),
     lightboxImage: document.getElementById("lightbox-img"),
     lightboxCaption: document.getElementById("lightbox-caption"),
+    lightboxCounter: document.getElementById("lightbox-counter"),
     lightboxDownload: document.getElementById("lightbox-download"),
     lightboxClose: document.getElementById("lightbox-close"),
+    lightboxPrev: document.getElementById("lightbox-prev"),
+    lightboxNext: document.getElementById("lightbox-next"),
+    footerYear: document.getElementById("footer-year"),
   };
 
   var state = {
@@ -34,6 +39,7 @@
       .replace(/^\/+|\/+$/g, ""),
     downloadingAll: false,
     activePhoto: null,
+    activeIndex: -1,
     lastFocused: null,
     statusTimer: null,
   };
@@ -57,6 +63,14 @@
       "/" +
       encodePath(relativePath)
     );
+  }
+
+  function pad(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
   }
 
   function formatDate(value) {
@@ -132,9 +146,7 @@
   }
 
   function setAlbumMeta(count) {
-    var parts = [
-      count + (count === 1 ? " foto" : " fotos"),
-    ];
+    var parts = [count + (count === 1 ? " foto" : " fotos")];
     var date = formatDate(state.album && state.album.createdAt);
 
     if (date) parts.push(date);
@@ -142,9 +154,193 @@
     elements.albumMeta.textContent = parts.join(" · ");
   }
 
-  function makePhotoCard(photo, index) {
+  /* ----------------------------------------------------------------------- */
+  /* COLOR DE ACENTO A PARTIR DE LA PORTADA                                   */
+  /* ----------------------------------------------------------------------- */
+
+  function rgbToHsl(r, g, b) {
+    var max = Math.max(r, g, b);
+    var min = Math.min(r, g, b);
+    var h = 0;
+    var s = 0;
+    var l = (max + min) / 2;
+
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+
+      switch (max) {
+        case r:
+          h = (g - b) / d + (g < b ? 6 : 0);
+          break;
+        case g:
+          h = (b - r) / d + 2;
+          break;
+        default:
+          h = (r - g) / d + 4;
+      }
+
+      h /= 6;
+    }
+
+    return [h, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    if (s === 0) return [l, l, l];
+
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    var p = 2 * l - q;
+
+    function hueToRgb(t) {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    }
+
+    return [hueToRgb(h + 1 / 3), hueToRgb(h), hueToRgb(h - 1 / 3)];
+  }
+
+  function applyAccentFromCover(photo) {
+    if (!photo || !photo.path) return;
+
+    var image = new Image();
+    image.crossOrigin = "anonymous";
+    image.decoding = "async";
+
+    image.onload = function () {
+      try {
+        var size = 28;
+        var canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+
+        var context = canvas.getContext("2d", {
+          willReadFrequently: true,
+        });
+
+        if (!context) return;
+
+        context.drawImage(image, 0, 0, size, size);
+
+        var pixels = context.getImageData(0, 0, size, size).data;
+        var totalR = 0;
+        var totalG = 0;
+        var totalB = 0;
+        var totalWeight = 0;
+
+        for (var i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] < 180) continue;
+
+          var r = pixels[i] / 255;
+          var g = pixels[i + 1] / 255;
+          var b = pixels[i + 2] / 255;
+          var max = Math.max(r, g, b);
+          var min = Math.min(r, g, b);
+          var lightness = (max + min) / 2;
+          var delta = max - min;
+          var saturation =
+            delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
+
+          if (saturation < 0.16 || lightness < 0.1 || lightness > 0.92) {
+            continue;
+          }
+
+          var weight =
+            saturation * (1 - Math.abs(lightness - 0.55) * 1.35);
+
+          if (weight <= 0) continue;
+
+          totalR += r * weight;
+          totalG += g * weight;
+          totalB += b * weight;
+          totalWeight += weight;
+        }
+
+        if (totalWeight <= 0) return;
+
+        var hsl = rgbToHsl(
+          totalR / totalWeight,
+          totalG / totalWeight,
+          totalB / totalWeight,
+        );
+
+        var hue = hsl[0] * 360;
+        var saturation = clamp(hsl[1], 0.5, 0.8) * 100;
+        var lightness = clamp(hsl[2], 0.58, 0.72) * 100;
+        var rgb = hslToRgb(hue / 360, saturation / 100, lightness / 100);
+        var luminance =
+          0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+
+        var root = document.documentElement;
+        root.style.setProperty(
+          "--accent",
+          "hsl(" +
+            hue.toFixed(1) +
+            " " +
+            saturation.toFixed(1) +
+            "% " +
+            lightness.toFixed(1) +
+            "%)",
+        );
+        root.style.setProperty(
+          "--accent-soft",
+          "hsla(" +
+            hue.toFixed(1) +
+            ", " +
+            saturation.toFixed(1) +
+            "%, " +
+            lightness.toFixed(1) +
+            "%, 0.14)",
+        );
+        root.style.setProperty(
+          "--accent-line",
+          "hsla(" +
+            hue.toFixed(1) +
+            ", " +
+            saturation.toFixed(1) +
+            "%, " +
+            lightness.toFixed(1) +
+            "%, 0.42)",
+        );
+        root.style.setProperty(
+          "--accent-ink",
+          luminance > 0.55 ? "#16110b" : "#f5f1e7",
+        );
+      } catch (error) {
+        console.warn("No se pudo extraer el color de la portada", error);
+      }
+    };
+
+    image.src = publicUrl(photo.path);
+  }
+
+  /* ----------------------------------------------------------------------- */
+  /* TARJETAS                                                                 */
+  /* ----------------------------------------------------------------------- */
+
+  function makePhotoCard(photo, index, total) {
+    var ratio =
+      photo.width && photo.height ? photo.width / photo.height : 1.5;
+    var orientation =
+      ratio >= 1.15
+        ? "is-landscape"
+        : ratio <= 0.85
+          ? "is-portrait"
+          : "is-square";
+
     var card = document.createElement("article");
-    card.className = "card";
+    card.className = "card " + orientation;
+
+    if (total === 1) {
+      card.classList.add("is-single");
+    }
+
+    card.style.setProperty("--ratio", ratio.toFixed(4));
+    card.style.setProperty("--i", String(index));
 
     var thumb = document.createElement("button");
     thumb.type = "button";
@@ -155,28 +351,37 @@
     );
 
     var image = document.createElement("img");
-    image.loading = "lazy";
+    image.loading = index === 0 ? "eager" : "lazy";
     image.decoding = "async";
     image.alt = photo.name || "Foto " + (index + 1);
     image.src = publicUrl(photo.path);
 
     image.addEventListener("error", function () {
       thumb.classList.add("broken");
+      image.style.display = "none";
     });
+
+    var frameIndex = document.createElement("span");
+    frameIndex.className = "frame-index";
+    frameIndex.textContent = pad(index + 1);
+    frameIndex.setAttribute("aria-hidden", "true");
 
     thumb.appendChild(image);
+    thumb.appendChild(frameIndex);
     thumb.addEventListener("click", function () {
-      openLightbox(photo, index);
+      openLightbox(index);
     });
 
-    var info = document.createElement("div");
-    info.className = "card-info";
+    var meta = document.createElement("div");
+    meta.className = "card-meta";
 
     var name = document.createElement("strong");
+    name.className = "card-name";
     name.textContent = photo.name || "Foto " + (index + 1);
     name.title = name.textContent;
 
-    var details = document.createElement("span");
+    var specs = document.createElement("span");
+    specs.className = "card-specs";
     var pieces = [];
 
     var size = formatBytes(photo.size);
@@ -186,51 +391,108 @@
       pieces.push(photo.width + " × " + photo.height);
     }
 
-    details.textContent = pieces.join(" · ");
-
-    info.appendChild(name);
-    info.appendChild(details);
+    specs.textContent = pieces.join(" · ");
 
     var download = document.createElement("button");
     download.type = "button";
-    download.className = "download";
+    download.className = "card-download";
     download.textContent = "Descargar";
-    download.addEventListener("click", function () {
+    download.addEventListener("click", function (event) {
+      event.stopPropagation();
       void downloadPhoto(photo);
     });
 
+    meta.appendChild(name);
+    meta.appendChild(specs);
+    meta.appendChild(download);
+
     card.appendChild(thumb);
-    card.appendChild(info);
-    card.appendChild(download);
+    card.appendChild(meta);
 
     return card;
+  }
+
+  function cardRatio(card) {
+    var value = parseFloat(card.style.getPropertyValue("--ratio"));
+
+    return Number.isFinite(value) && value > 0 ? value : 1.5;
+  }
+
+  function appendRow(container, cards) {
+    var row = document.createElement("div");
+    row.className = "contact-row";
+
+    row.style.gridTemplateColumns = cards
+      .map(function (card) {
+        return clamp(cardRatio(card), 0.45, 2.2) + "fr";
+      })
+      .join(" ");
+
+    cards.forEach(function (card) {
+      row.appendChild(card);
+    });
+
+    container.appendChild(row);
   }
 
   function renderAlbum() {
     var photos = state.photos;
     var count = photos.length;
 
+    elements.albumKicker.textContent = "Hoja de contacto";
     elements.albumTitle.textContent =
       (state.album && state.album.title) || "Fotocap";
 
-    elements.photoCount.textContent =
-      count + (count === 1 ? " foto" : " fotos");
+    elements.photoCount.textContent = pad(count) + (count === 1 ? " foto" : " fotos");
     elements.photoCount.hidden = false;
 
     setAlbumMeta(count);
 
     elements.downloadAll.hidden = count <= 1;
     elements.grid.replaceChildren();
+    elements.grid.classList.remove("has-rows");
 
     if (count === 0) {
-      var empty = document.createElement("p");
-      empty.className = "status";
-      empty.textContent = "Este álbum todavía no tiene fotos.";
+      var empty = document.createElement("div");
+      empty.className = "empty-album";
+
+      var emptyKicker = document.createElement("p");
+      emptyKicker.className = "kicker";
+      emptyKicker.textContent = "Archivo vacío";
+
+      var emptyTitle = document.createElement("p");
+      emptyTitle.className = "empty-title";
+      emptyTitle.textContent = "Este álbum todavía no tiene fotos.";
+
+      empty.appendChild(emptyKicker);
+      empty.appendChild(emptyTitle);
       elements.grid.appendChild(empty);
     } else {
-      photos.forEach(function (photo, index) {
-        elements.grid.appendChild(makePhotoCard(photo, index));
+      var cards = photos.map(function (photo, index) {
+        return makePhotoCard(photo, index, count);
       });
+
+      var featureFirst = count === 3 && cardRatio(cards[0]) >= 1.15;
+      var useRows = count === 2 || count === 4 || featureFirst;
+
+      if (useRows) {
+        elements.grid.classList.add("has-rows");
+
+        if (featureFirst) {
+          appendRow(elements.grid, [cards[0]]);
+          appendRow(elements.grid, cards.slice(1));
+        } else {
+          for (var index = 0; index < cards.length; index += 2) {
+            appendRow(elements.grid, cards.slice(index, index + 2));
+          }
+        }
+      } else {
+        cards.forEach(function (card) {
+          elements.grid.appendChild(card);
+        });
+      }
+
+      applyAccentFromCover(photos[0]);
     }
 
     showAlbum();
@@ -289,14 +551,39 @@
     }
   }
 
-  function openLightbox(photo, index) {
+  /* ----------------------------------------------------------------------- */
+  /* VISOR                                                                    */
+  /* ----------------------------------------------------------------------- */
+
+  function showLightboxPhoto(index) {
+    var total = state.photos.length;
+
+    if (total === 0) return;
+
+    state.activeIndex = ((index % total) + total) % total;
+
+    var photo = state.photos[state.activeIndex];
     state.activePhoto = photo;
-    state.lastFocused = document.activeElement;
 
     elements.lightboxImage.src = publicUrl(photo.path);
-    elements.lightboxImage.alt = photo.name || "Foto " + (index + 1);
+    elements.lightboxImage.alt =
+      photo.name || "Foto " + (state.activeIndex + 1);
     elements.lightboxCaption.textContent =
-      photo.name || "Foto " + (index + 1);
+      photo.name || "Foto " + (state.activeIndex + 1);
+    elements.lightboxCounter.textContent =
+      pad(state.activeIndex + 1) + " / " + pad(total);
+
+    var single = total <= 1;
+    elements.lightboxPrev.hidden = single;
+    elements.lightboxNext.hidden = single;
+  }
+
+  function openLightbox(index) {
+    if (state.photos.length === 0) return;
+
+    state.lastFocused = document.activeElement;
+
+    showLightboxPhoto(index);
 
     elements.lightbox.hidden = false;
     document.body.classList.add("no-scroll");
@@ -309,12 +596,17 @@
     elements.lightbox.hidden = true;
     elements.lightboxImage.removeAttribute("src");
     state.activePhoto = null;
+    state.activeIndex = -1;
     document.body.classList.remove("no-scroll");
 
     if (state.lastFocused && typeof state.lastFocused.focus === "function") {
       state.lastFocused.focus();
     }
   }
+
+  /* ----------------------------------------------------------------------- */
+  /* DESCARGAS                                                                */
+  /* ----------------------------------------------------------------------- */
 
   async function fetchBlob(url) {
     var response = await fetch(url, { cache: "no-store" });
@@ -396,7 +688,7 @@
         try {
           var blob = await fetchBlob(publicUrl(photo.path));
           var name =
-            String(index + 1).padStart(2, "0") +
+            pad(index + 1) +
             "-" +
             safeFileName(photo.name || "foto-" + (index + 1) + ".jpg");
 
@@ -454,7 +746,13 @@
     }
   }
 
+  /* ----------------------------------------------------------------------- */
+  /* INICIALIZACIÓN                                                           */
+  /* ----------------------------------------------------------------------- */
+
   function init() {
+    elements.footerYear.textContent = String(new Date().getFullYear());
+
     elements.retry.addEventListener("click", function () {
       window.location.reload();
     });
@@ -464,6 +762,14 @@
     });
 
     elements.lightboxClose.addEventListener("click", closeLightbox);
+
+    elements.lightboxPrev.addEventListener("click", function () {
+      showLightboxPhoto(state.activeIndex - 1);
+    });
+
+    elements.lightboxNext.addEventListener("click", function () {
+      showLightboxPhoto(state.activeIndex + 1);
+    });
 
     elements.lightbox.addEventListener("click", function (event) {
       if (event.target === elements.lightbox) {
@@ -478,8 +784,19 @@
     });
 
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && !elements.lightbox.hidden) {
+      if (elements.lightbox.hidden) return;
+
+      if (event.key === "Escape") {
         closeLightbox();
+        return;
+      }
+
+      if (state.photos.length <= 1) return;
+
+      if (event.key === "ArrowLeft") {
+        showLightboxPhoto(state.activeIndex - 1);
+      } else if (event.key === "ArrowRight") {
+        showLightboxPhoto(state.activeIndex + 1);
       }
     });
 
