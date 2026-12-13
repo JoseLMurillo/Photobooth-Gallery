@@ -27,12 +27,20 @@
       </a>
 
       <div class="header-meta">
-        <span class="header-label">Galería digital</span>
         <span class="photo-count" id="photo-count" hidden></span>
       </div>
     </header>
 
     <main>
+      <section id="demo" class="demo" hidden>
+        <p class="kicker">Paso a paso</p>
+        <ol class="demo-steps">
+          <li><span>01</span> Escanea el QR de tu sesión</li>
+          <li><span>02</span> Abre tu álbum de fotos</li>
+          <li><span>03</span> Descarga las que quieras</li>
+        </ol>
+      </section>
+
       <section id="loading" class="state">
         <div class="loader" aria-hidden="true"></div>
         <p class="kicker">Archivo fotográfico</p>
@@ -40,16 +48,7 @@
         <p class="state-copy">Un momento, estamos preparando las fotos.</p>
       </section>
 
-      <section id="error" class="state" hidden>
-        <p class="kicker">Archivo no disponible</p>
-        <h2 id="error-title">No se pudo abrir el álbum</h2>
-        <p class="state-copy" id="error-message"></p>
-        <button class="button button--solid" id="retry" type="button">
-          Reintentar
-        </button>
-      </section>
-
-      <section id="album" hidden>
+      <section id="album" class="album" hidden>
         <div class="album-head">
           <div class="album-title-wrap">
             <p class="kicker" id="album-kicker">Hoja de contacto</p>
@@ -73,12 +72,6 @@
         <div class="contact-sheet" id="grid"></div>
       </section>
     </main>
-
-    <footer class="site-footer">
-      <span class="footer-brand">Fotocap</span>
-      <span class="footer-meta">Photobooth / Archivo digital</span>
-      <span class="footer-meta" id="footer-year"></span>
-    </footer>
 
     <div class="lightbox" id="lightbox" hidden>
       <button

@@ -1,16 +1,88 @@
 (function () {
   "use strict";
 
-  var config = window.FOTOCAP_CONFIG || {};
-  var albumId = new URLSearchParams(window.location.search).get("album");
-  var ALBUM_ID_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
+  document.documentElement.classList.add("has-js");
 
-  var elements = {
+  let config = window.FOTOCAP_CONFIG || {};
+  let albumId = new URLSearchParams(window.location.search).get("album");
+  let ALBUM_ID_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
+
+  let DEMO_ALBUM = {
+    version: 1,
+    albumId: "demo",
+    title: "Sesión de ejemplo",
+    createdAt: "2026-12-11T19:18:00.000Z",
+    updatedAt: "2026-12-11T19:18:00.000Z",
+    photos: [
+      {
+        name: "Aurora.jpg",
+        path: "demo/demo-01.jpg",
+        width: 1400,
+        height: 875,
+        size: 90414,
+      },
+      {
+        name: "Retrato al sol.jpg",
+        path: "demo/demo-02.jpg",
+        width: 900,
+        height: 1350,
+        size: 40917,
+      },
+      {
+        name: "Sendero.jpg",
+        path: "demo/demo-03.jpg",
+        width: 1100,
+        height: 1100,
+        size: 181969,
+      },
+      {
+        name: "Boda.jpg",
+        path: "demo/demo-04.jpg",
+        width: 1400,
+        height: 900,
+        size: 170595,
+      },
+      {
+        name: "Valle.jpg",
+        path: "demo/demo-05.jpg",
+        width: 933,
+        height: 1400,
+        size: 205676,
+      },
+      {
+        name: "Medusa.jpg",
+        path: "demo/demo-06.jpg",
+        width: 1200,
+        height: 1200,
+        size: 98913,
+      },
+      {
+        name: "Bosque.jpg",
+        path: "demo/demo-07.jpg",
+        width: 1400,
+        height: 875,
+        size: 194318,
+      },
+      {
+        name: "Noche.jpg",
+        path: "demo/demo-08.jpg",
+        width: 900,
+        height: 1350,
+        size: 146970,
+      },
+      {
+        name: "Marea.jpg",
+        path: "demo/demo-09.jpg",
+        width: 1100,
+        height: 1100,
+        size: 181956,
+      },
+    ],
+  };
+
+  let elements = {
+    demo: document.getElementById("demo"),
     loading: document.getElementById("loading"),
-    error: document.getElementById("error"),
-    errorTitle: document.getElementById("error-title"),
-    errorMessage: document.getElementById("error-message"),
-    retry: document.getElementById("retry"),
     album: document.getElementById("album"),
     albumKicker: document.getElementById("album-kicker"),
     albumTitle: document.getElementById("album-title"),
@@ -27,10 +99,9 @@
     lightboxClose: document.getElementById("lightbox-close"),
     lightboxPrev: document.getElementById("lightbox-prev"),
     lightboxNext: document.getElementById("lightbox-next"),
-    footerYear: document.getElementById("footer-year"),
   };
 
-  var state = {
+  let state = {
     album: null,
     photos: [],
     supabaseUrl: normalizeBaseUrl(config.supabaseUrl),
@@ -42,7 +113,13 @@
     activeIndex: -1,
     lastFocused: null,
     statusTimer: null,
+    isDemo: false,
   };
+
+  let cardObserver = null;
+  let currentCards = [];
+  let masonryTimer = null;
+  let lastLayoutWidth = window.innerWidth;
 
   function normalizeBaseUrl(value) {
     return String(value || "").replace(/\/+$/, "");
@@ -65,6 +142,16 @@
     );
   }
 
+  function photoUrl(path) {
+    let value = String(path || "");
+
+    if (value.indexOf("demo/") === 0) {
+      return value;
+    }
+
+    return publicUrl(value);
+  }
+
   function pad(value) {
     return String(value).padStart(2, "0");
   }
@@ -76,7 +163,7 @@
   function formatDate(value) {
     if (!value) return "";
 
-    var date = new Date(value);
+    let date = new Date(value);
 
     if (Number.isNaN(date.getTime())) return "";
 
@@ -100,36 +187,39 @@
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
-  function safeFileName(name) {
-    var cleaned = String(name || "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9._-]/g, "_")
-      .replace(/_+/g, "_")
-      .replace(/^_+|_+$/g, "");
+  function photoSpecs(photo) {
+    let pieces = [];
+    let size = formatBytes(photo.size);
 
-    return cleaned || "foto.jpg";
+    if (size) pieces.push(size);
+
+    if (photo.width && photo.height) {
+      pieces.push(photo.width + " × " + photo.height);
+    }
+
+    return pieces.join(" · ");
   }
 
-  function showLoading() {
-    elements.loading.hidden = false;
-    elements.error.hidden = true;
-    elements.album.hidden = true;
-  }
+  function downloadName(photo, index) {
+    let match = String(photo.path || "").match(/\.([a-z0-9]+)$/i);
+    let extension = match ? "." + match[1].toLowerCase() : ".jpg";
 
-  function showError(title, message, canRetry) {
-    elements.loading.hidden = true;
-    elements.album.hidden = true;
-    elements.error.hidden = false;
-    elements.errorTitle.textContent = title;
-    elements.errorMessage.textContent = message;
-    elements.retry.hidden = canRetry === false;
+    return "Fotocap_" + pad(index + 1) + extension;
   }
 
   function showAlbum() {
     elements.loading.hidden = true;
-    elements.error.hidden = true;
     elements.album.hidden = false;
+  }
+
+  function showDemo() {
+    state.isDemo = true;
+    state.album = DEMO_ALBUM;
+    state.photos = DEMO_ALBUM.photos;
+
+    elements.demo.hidden = false;
+
+    renderAlbum();
   }
 
   function setStatus(message, autoClearMs) {
@@ -146,8 +236,8 @@
   }
 
   function setAlbumMeta(count) {
-    var parts = [count + (count === 1 ? " foto" : " fotos")];
-    var date = formatDate(state.album && state.album.createdAt);
+    let parts = [count + (count === 1 ? " foto" : " fotos")];
+    let date = formatDate(state.album && state.album.createdAt);
 
     if (date) parts.push(date);
 
@@ -159,14 +249,14 @@
   /* ----------------------------------------------------------------------- */
 
   function rgbToHsl(r, g, b) {
-    var max = Math.max(r, g, b);
-    var min = Math.min(r, g, b);
-    var h = 0;
-    var s = 0;
-    var l = (max + min) / 2;
+    let max = Math.max(r, g, b);
+    let min = Math.min(r, g, b);
+    let h = 0;
+    let s = 0;
+    let l = (max + min) / 2;
 
     if (max !== min) {
-      var d = max - min;
+      let d = max - min;
       s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
 
       switch (max) {
@@ -189,8 +279,8 @@
   function hslToRgb(h, s, l) {
     if (s === 0) return [l, l, l];
 
-    var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    var p = 2 * l - q;
+    let q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    let p = 2 * l - q;
 
     function hueToRgb(t) {
       if (t < 0) t += 1;
@@ -207,18 +297,18 @@
   function applyAccentFromCover(photo) {
     if (!photo || !photo.path) return;
 
-    var image = new Image();
+    let image = new Image();
     image.crossOrigin = "anonymous";
     image.decoding = "async";
 
     image.onload = function () {
       try {
-        var size = 28;
-        var canvas = document.createElement("canvas");
+        let size = 28;
+        let canvas = document.createElement("canvas");
         canvas.width = size;
         canvas.height = size;
 
-        var context = canvas.getContext("2d", {
+        let context = canvas.getContext("2d", {
           willReadFrequently: true,
         });
 
@@ -226,30 +316,30 @@
 
         context.drawImage(image, 0, 0, size, size);
 
-        var pixels = context.getImageData(0, 0, size, size).data;
-        var totalR = 0;
-        var totalG = 0;
-        var totalB = 0;
-        var totalWeight = 0;
+        let pixels = context.getImageData(0, 0, size, size).data;
+        let totalR = 0;
+        let totalG = 0;
+        let totalB = 0;
+        let totalWeight = 0;
 
-        for (var i = 0; i < pixels.length; i += 4) {
+        for (let i = 0; i < pixels.length; i += 4) {
           if (pixels[i + 3] < 180) continue;
 
-          var r = pixels[i] / 255;
-          var g = pixels[i + 1] / 255;
-          var b = pixels[i + 2] / 255;
-          var max = Math.max(r, g, b);
-          var min = Math.min(r, g, b);
-          var lightness = (max + min) / 2;
-          var delta = max - min;
-          var saturation =
+          let r = pixels[i] / 255;
+          let g = pixels[i + 1] / 255;
+          let b = pixels[i + 2] / 255;
+          let max = Math.max(r, g, b);
+          let min = Math.min(r, g, b);
+          let lightness = (max + min) / 2;
+          let delta = max - min;
+          let saturation =
             delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
 
           if (saturation < 0.16 || lightness < 0.1 || lightness > 0.92) {
             continue;
           }
 
-          var weight =
+          let weight =
             saturation * (1 - Math.abs(lightness - 0.55) * 1.35);
 
           if (weight <= 0) continue;
@@ -262,20 +352,20 @@
 
         if (totalWeight <= 0) return;
 
-        var hsl = rgbToHsl(
+        let hsl = rgbToHsl(
           totalR / totalWeight,
           totalG / totalWeight,
           totalB / totalWeight,
         );
 
-        var hue = hsl[0] * 360;
-        var saturation = clamp(hsl[1], 0.5, 0.8) * 100;
-        var lightness = clamp(hsl[2], 0.58, 0.72) * 100;
-        var rgb = hslToRgb(hue / 360, saturation / 100, lightness / 100);
-        var luminance =
+        let hue = hsl[0] * 360;
+        let saturation = clamp(hsl[1], 0.5, 0.8) * 100;
+        let lightness = clamp(hsl[2], 0.58, 0.72) * 100;
+        let rgb = hslToRgb(hue / 360, saturation / 100, lightness / 100);
+        let luminance =
           0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 
-        var root = document.documentElement;
+        let root = document.documentElement;
         root.style.setProperty(
           "--accent",
           "hsl(" +
@@ -315,7 +405,7 @@
       }
     };
 
-    image.src = publicUrl(photo.path);
+    image.src = photoUrl(photo.path);
   }
 
   /* ----------------------------------------------------------------------- */
@@ -323,16 +413,16 @@
   /* ----------------------------------------------------------------------- */
 
   function makePhotoCard(photo, index, total) {
-    var ratio =
+    let ratio =
       photo.width && photo.height ? photo.width / photo.height : 1.5;
-    var orientation =
+    let orientation =
       ratio >= 1.15
         ? "is-landscape"
         : ratio <= 0.85
           ? "is-portrait"
           : "is-square";
 
-    var card = document.createElement("article");
+    let card = document.createElement("article");
     card.className = "card " + orientation;
 
     if (total === 1) {
@@ -340,28 +430,25 @@
     }
 
     card.style.setProperty("--ratio", ratio.toFixed(4));
-    card.style.setProperty("--i", String(index));
+    card.style.setProperty("--delay", (index % 5) * 70 + "ms");
 
-    var thumb = document.createElement("button");
+    let thumb = document.createElement("button");
     thumb.type = "button";
     thumb.className = "thumb";
-    thumb.setAttribute(
-      "aria-label",
-      "Ver " + (photo.name || "foto " + (index + 1)),
-    );
+    thumb.setAttribute("aria-label", "Ver foto " + (index + 1));
 
-    var image = document.createElement("img");
+    let image = document.createElement("img");
     image.loading = index === 0 ? "eager" : "lazy";
     image.decoding = "async";
-    image.alt = photo.name || "Foto " + (index + 1);
-    image.src = publicUrl(photo.path);
+    image.alt = "Foto " + (index + 1);
+    image.src = photoUrl(photo.path);
 
     image.addEventListener("error", function () {
       thumb.classList.add("broken");
       image.style.display = "none";
     });
 
-    var frameIndex = document.createElement("span");
+    let frameIndex = document.createElement("span");
     frameIndex.className = "frame-index";
     frameIndex.textContent = pad(index + 1);
     frameIndex.setAttribute("aria-hidden", "true");
@@ -372,28 +459,16 @@
       openLightbox(index);
     });
 
-    var meta = document.createElement("div");
+    let meta = document.createElement("div");
     meta.className = "card-meta";
 
-    var name = document.createElement("strong");
-    name.className = "card-name";
-    name.textContent = photo.name || "Foto " + (index + 1);
-    name.title = name.textContent;
-
-    var specs = document.createElement("span");
+    let specs = document.createElement("span");
     specs.className = "card-specs";
-    var pieces = [];
+    specs.textContent =
+      formatBytes(photo.size) ||
+      (photo.width && photo.height ? photo.width + " × " + photo.height : "");
 
-    var size = formatBytes(photo.size);
-    if (size) pieces.push(size);
-
-    if (photo.width && photo.height) {
-      pieces.push(photo.width + " × " + photo.height);
-    }
-
-    specs.textContent = pieces.join(" · ");
-
-    var download = document.createElement("button");
+    let download = document.createElement("button");
     download.type = "button";
     download.className = "card-download";
     download.textContent = "Descargar";
@@ -402,7 +477,6 @@
       void downloadPhoto(photo);
     });
 
-    meta.appendChild(name);
     meta.appendChild(specs);
     meta.appendChild(download);
 
@@ -412,36 +486,149 @@
     return card;
   }
 
-  function cardRatio(card) {
-    var value = parseFloat(card.style.getPropertyValue("--ratio"));
+  function masonryColumnCount() {
+    if (window.innerWidth >= 1100) return 4;
+    if (window.innerWidth >= 700) return 3;
 
-    return Number.isFinite(value) && value > 0 ? value : 1.5;
+    return 2;
   }
 
-  function appendRow(container, cards) {
-    var row = document.createElement("div");
-    row.className = "contact-row";
+  function layoutMasonry(cards) {
+    elements.grid.replaceChildren();
+    elements.grid.classList.remove("is-single-grid");
+    elements.grid.classList.add("is-masonry");
 
-    row.style.gridTemplateColumns = cards
-      .map(function (card) {
-        return clamp(cardRatio(card), 0.45, 2.2) + "fr";
-      })
-      .join(" ");
+    let columns = [];
+    let count = masonryColumnCount();
+
+    for (let index = 0; index < count; index++) {
+      let column = document.createElement("div");
+      column.className = "masonry-column";
+      columns.push(column);
+      elements.grid.appendChild(column);
+    }
 
     cards.forEach(function (card) {
-      row.appendChild(card);
+      let shortest = columns[0];
+
+      for (let index = 1; index < columns.length; index++) {
+        if (
+          columns[index].getBoundingClientRect().height <
+          shortest.getBoundingClientRect().height
+        ) {
+          shortest = columns[index];
+        }
+      }
+
+      shortest.appendChild(card);
+    });
+  }
+
+  function layoutAlbum(cards) {
+    lastLayoutWidth = window.innerWidth;
+
+    elements.grid.replaceChildren();
+    elements.grid.classList.remove("is-masonry", "is-single-grid");
+
+    if (!cards || cards.length === 0) return;
+
+    if (cards.length === 1) {
+      elements.grid.classList.add("is-single-grid");
+      elements.grid.appendChild(cards[0]);
+      return;
+    }
+
+    layoutMasonry(cards);
+  }
+
+  function observeCards(cards) {
+    if (!("IntersectionObserver" in window)) {
+      cards.forEach(function (card) {
+        card.classList.add("is-visible");
+      });
+      return;
+    }
+
+    if (!cardObserver) {
+      cardObserver = new IntersectionObserver(
+        function (entries) {
+          entries.forEach(function (entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-visible");
+              cardObserver.unobserve(entry.target);
+            }
+          });
+        },
+        { rootMargin: "0px 0px -8% 0px", threshold: 0.08 },
+      );
+    }
+
+    cards.forEach(function (card) {
+      cardObserver.observe(card);
+    });
+  }
+
+  function setupCardTilt() {
+    if (
+      !window.matchMedia ||
+      !window.matchMedia("(hover: hover) and (pointer: fine)").matches
+    ) {
+      return;
+    }
+
+    let active = null;
+
+    function resetTilt() {
+      elements.grid.querySelectorAll(".card").forEach(function (card) {
+        card.style.removeProperty("--rx");
+        card.style.removeProperty("--ry");
+      });
+
+      active = null;
+    }
+
+    elements.grid.addEventListener("pointermove", function (event) {
+      let target = event.target;
+
+      if (!(target instanceof Element)) return;
+
+      let card = target.closest(".card");
+
+      if (!card) {
+        if (active) resetTilt();
+        return;
+      }
+
+      if (active && active !== card) {
+        active.style.removeProperty("--rx");
+        active.style.removeProperty("--ry");
+      }
+
+      active = card;
+
+      let rect = card.getBoundingClientRect();
+      let x = (event.clientX - rect.left) / rect.width - 0.5;
+      let y = (event.clientY - rect.top) / rect.height - 0.5;
+
+      card.style.setProperty("--ry", (x * 4).toFixed(2) + "deg");
+      card.style.setProperty("--rx", (-y * 3).toFixed(2) + "deg");
     });
 
-    container.appendChild(row);
+    elements.grid.addEventListener("pointerleave", resetTilt);
   }
 
   function renderAlbum() {
-    var photos = state.photos;
-    var count = photos.length;
+    let photos = state.photos;
+    let count = photos.length;
 
-    elements.albumKicker.textContent = "Hoja de contacto";
+    elements.albumKicker.textContent = state.isDemo
+      ? "Álbum de ejemplo"
+      : "Hoja de contacto";
     elements.albumTitle.textContent =
       (state.album && state.album.title) || "Fotocap";
+
+    elements.album.classList.toggle("is-demo", state.isDemo);
+    elements.demo.hidden = !state.isDemo;
 
     elements.photoCount.textContent = pad(count) + (count === 1 ? " foto" : " fotos");
     elements.photoCount.hidden = false;
@@ -449,18 +636,22 @@
     setAlbumMeta(count);
 
     elements.downloadAll.hidden = count <= 1;
-    elements.grid.replaceChildren();
-    elements.grid.classList.remove("has-rows");
+
+    let cards = null;
 
     if (count === 0) {
-      var empty = document.createElement("div");
+      currentCards = [];
+      elements.grid.replaceChildren();
+      elements.grid.classList.remove("is-masonry", "is-single-grid");
+
+      let empty = document.createElement("div");
       empty.className = "empty-album";
 
-      var emptyKicker = document.createElement("p");
+      let emptyKicker = document.createElement("p");
       emptyKicker.className = "kicker";
       emptyKicker.textContent = "Archivo vacío";
 
-      var emptyTitle = document.createElement("p");
+      let emptyTitle = document.createElement("p");
       emptyTitle.className = "empty-title";
       emptyTitle.textContent = "Este álbum todavía no tiene fotos.";
 
@@ -468,73 +659,48 @@
       empty.appendChild(emptyTitle);
       elements.grid.appendChild(empty);
     } else {
-      var cards = photos.map(function (photo, index) {
+      cards = photos.map(function (photo, index) {
         return makePhotoCard(photo, index, count);
       });
 
-      var featureFirst = count === 3 && cardRatio(cards[0]) >= 1.15;
-      var useRows = count === 2 || count === 4 || featureFirst;
-
-      if (useRows) {
-        elements.grid.classList.add("has-rows");
-
-        if (featureFirst) {
-          appendRow(elements.grid, [cards[0]]);
-          appendRow(elements.grid, cards.slice(1));
-        } else {
-          for (var index = 0; index < cards.length; index += 2) {
-            appendRow(elements.grid, cards.slice(index, index + 2));
-          }
-        }
-      } else {
-        cards.forEach(function (card) {
-          elements.grid.appendChild(card);
-        });
-      }
-
-      applyAccentFromCover(photos[0]);
+      currentCards = cards;
     }
 
     showAlbum();
+
+    if (cards) {
+      layoutAlbum(cards);
+      observeCards(cards);
+      applyAccentFromCover(photos[0]);
+    }
   }
 
   async function loadAlbum() {
-    var manifestPath =
+    let manifestPath =
       state.albumsFolder + "/" + albumId + "/album.json";
-    var manifestUrl = publicUrl(manifestPath) + "?v=" + Date.now();
+    let manifestUrl = publicUrl(manifestPath) + "?v=" + Date.now();
 
     try {
-      var response = await fetch(manifestUrl, { cache: "no-store" });
+      let response = await fetch(manifestUrl, { cache: "no-store" });
 
       if (!response.ok) {
         if (response.status === 404 || response.status === 400) {
-          showError(
-            "Álbum no encontrado",
-            "Este álbum no existe, todavía no está listo o fue eliminado.",
-            false,
-          );
+          showDemo();
           return;
         }
 
-        showError(
-          "No se pudo abrir el álbum",
-          "El servidor respondió con un error " + response.status + ".",
-          true,
-        );
+        showDemo();
         return;
       }
 
-      var manifest = await response.json();
+      let manifest = await response.json();
 
       if (!manifest || !Array.isArray(manifest.photos)) {
-        showError(
-          "Álbum no válido",
-          "El índice del álbum no tiene el formato esperado.",
-          false,
-        );
+        showDemo();
         return;
       }
 
+      state.isDemo = false;
       state.album = manifest;
       state.photos = manifest.photos.filter(function (photo) {
         return photo && typeof photo.path === "string" && photo.path.length > 0;
@@ -543,11 +709,7 @@
       renderAlbum();
     } catch (error) {
       console.error(error);
-      showError(
-        "No se pudo cargar la galería",
-        "Revisa tu conexión a internet e inténtalo de nuevo.",
-        true,
-      );
+      showDemo();
     }
   }
 
@@ -556,24 +718,22 @@
   /* ----------------------------------------------------------------------- */
 
   function showLightboxPhoto(index) {
-    var total = state.photos.length;
+    let total = state.photos.length;
 
     if (total === 0) return;
 
     state.activeIndex = ((index % total) + total) % total;
 
-    var photo = state.photos[state.activeIndex];
+    let photo = state.photos[state.activeIndex];
     state.activePhoto = photo;
 
-    elements.lightboxImage.src = publicUrl(photo.path);
-    elements.lightboxImage.alt =
-      photo.name || "Foto " + (state.activeIndex + 1);
-    elements.lightboxCaption.textContent =
-      photo.name || "Foto " + (state.activeIndex + 1);
+    elements.lightboxImage.src = photoUrl(photo.path);
+    elements.lightboxImage.alt = "Foto " + (state.activeIndex + 1);
+    elements.lightboxCaption.textContent = photoSpecs(photo);
     elements.lightboxCounter.textContent =
       pad(state.activeIndex + 1) + " / " + pad(total);
 
-    var single = total <= 1;
+    let single = total <= 1;
     elements.lightboxPrev.hidden = single;
     elements.lightboxNext.hidden = single;
   }
@@ -609,7 +769,7 @@
   /* ----------------------------------------------------------------------- */
 
   async function fetchBlob(url) {
-    var response = await fetch(url, { cache: "no-store" });
+    let response = await fetch(url, { cache: "no-store" });
 
     if (!response.ok) {
       throw new Error("HTTP " + response.status);
@@ -619,8 +779,8 @@
   }
 
   function triggerDownload(blob, fileName) {
-    var url = URL.createObjectURL(blob);
-    var anchor = document.createElement("a");
+    let url = URL.createObjectURL(blob);
+    let anchor = document.createElement("a");
 
     anchor.href = url;
     anchor.download = fileName;
@@ -634,15 +794,14 @@
   }
 
   async function downloadPhoto(photo) {
-    var url = publicUrl(photo.path);
-    var fileName = safeFileName(
-      photo.name || "foto-" + Date.now() + ".jpg",
-    );
+    let url = photoUrl(photo.path);
+    let index = state.photos.indexOf(photo);
+    let fileName = downloadName(photo, index >= 0 ? index : 0);
 
     setStatus("Preparando descarga...");
 
     try {
-      var blob = await fetchBlob(url);
+      let blob = await fetchBlob(url);
       triggerDownload(blob, fileName);
       setStatus("Descarga lista.", 3000);
     } catch (error) {
@@ -674,23 +833,20 @@
     state.downloadingAll = true;
     elements.downloadAll.disabled = true;
 
-    var total = state.photos.length;
-    var downloaded = 0;
-    var failed = 0;
+    let total = state.photos.length;
+    let downloaded = 0;
+    let failed = 0;
 
     try {
-      var zip = new window.JSZip();
+      let zip = new window.JSZip();
 
-      for (var index = 0; index < total; index++) {
-        var photo = state.photos[index];
+      for (let index = 0; index < total; index++) {
+        let photo = state.photos[index];
         setStatus("Descargando " + (index + 1) + " de " + total + "...");
 
         try {
-          var blob = await fetchBlob(publicUrl(photo.path));
-          var name =
-            pad(index + 1) +
-            "-" +
-            safeFileName(photo.name || "foto-" + (index + 1) + ".jpg");
+          let blob = await fetchBlob(photoUrl(photo.path));
+          let name = downloadName(photo, index);
 
           zip.file(name, blob);
           downloaded++;
@@ -710,8 +866,8 @@
 
       setStatus("Creando el archivo ZIP...");
 
-      var zipBlob = await zip.generateAsync({ type: "blob" });
-      var zipName =
+      let zipBlob = await zip.generateAsync({ type: "blob" });
+      let zipName =
         "Fotocap_" +
         (state.album && state.album.albumId ? state.album.albumId : albumId) +
         "_" +
@@ -751,10 +907,18 @@
   /* ----------------------------------------------------------------------- */
 
   function init() {
-    elements.footerYear.textContent = String(new Date().getFullYear());
+    setupCardTilt();
 
-    elements.retry.addEventListener("click", function () {
-      window.location.reload();
+    window.addEventListener("resize", function () {
+      if (window.innerWidth === lastLayoutWidth) return;
+
+      window.clearTimeout(masonryTimer);
+
+      masonryTimer = window.setTimeout(function () {
+        if (currentCards.length > 0) {
+          layoutAlbum(currentCards);
+        }
+      }, 180);
     });
 
     elements.downloadAll.addEventListener("click", function () {
@@ -801,29 +965,17 @@
     });
 
     if (!state.supabaseUrl || !state.bucket) {
-      showError(
-        "Galería no configurada",
-        "Falta la URL de Supabase en config.js.",
-        false,
-      );
+      showDemo();
       return;
     }
 
     if (!albumId) {
-      showError(
-        "Escanea un QR de Fotocap",
-        "Este enlace no incluye un álbum. Escanea el código QR que te dieron para ver tus fotos.",
-        false,
-      );
+      showDemo();
       return;
     }
 
     if (!ALBUM_ID_PATTERN.test(albumId)) {
-      showError(
-        "Enlace no válido",
-        "El identificador del álbum no es válido.",
-        false,
-      );
+      showDemo();
       return;
     }
 
